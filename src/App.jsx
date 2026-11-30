@@ -150,6 +150,14 @@ const MarkdownContent = memo(function MarkdownContent({ content }) {
     });
 
     el.innerHTML = window.marked.parse(content || '');
+    if (!el.innerText.trim() && (content || '').trim()) {
+      const pre = document.createElement('pre');
+      const code = document.createElement('code');
+      code.textContent = content;
+      pre.appendChild(code);
+      el.innerHTML = '';
+      el.appendChild(pre);
+    }
     el.querySelectorAll('pre').forEach(pre => {
       const codeEl = pre.querySelector('code');
       const langClass = Array.from(codeEl?.classList || []).find(c => c.startsWith('language-'));
@@ -268,8 +276,8 @@ export default function App() {
   const [appStatus, setAppStatus] = useState({ status: 'done', label: 'พร้อมใช้งาน' });
   const [toasts, setToasts] = useState([]);
   const [updateInfo, setUpdateInfo] = useState({
-    currentVersion: '2.2.1',
-    latestVersion: '2.2.1',
+    currentVersion: '2.2.2',
+    latestVersion: '2.2.2',
     hasUpdate: false,
     checking: false,
     installing: false,

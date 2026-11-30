@@ -322,7 +322,7 @@ async function handleLocalAgentRequest(req, res, customFolderPicker = null) {
         const cmd = String(args.command || '').trim();
         if (!cmd) return sendJson(res, 400, { error: 'ต้องระบุ command ที่ต้องการรัน' });
         const result = await new Promise(resolve => {
-          execFile('powershell', ['-NoProfile', '-Command', cmd], { cwd: currentWorkspaceRoot, timeout: 30000 }, (err, stdout, stderr) => {
+          execFile('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', cmd], { cwd: currentWorkspaceRoot, timeout: 45000 }, (err, stdout, stderr) => {
             const output = [stdout, stderr].filter(Boolean).join('\n').trim();
             if (err) {
               resolve({ ok: false, error: output || err.message });

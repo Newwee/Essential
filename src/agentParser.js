@@ -140,15 +140,18 @@ export function parseAgentActions(text) {
 
 export function stripAgentToolBlocks(text, hasActions = true) {
   if (!text) return '';
-  let stripped = text
+  const stripped = text
     .replace(/<agent_write\s+[^>]*?>[\s\S]*?<\/agent_write>/gi, '')
     .replace(/<agent_call\s+[^>]*?(?:\/>|>[\s\S]*?<\/agent_call>)/gi, '')
     .replace(/```agent-tool\s*[\s\S]*?```/g, '')
     .trim();
 
-  // ป้องกันกรณีบล็อกถูกตัดไม่สมบูรณ์หรือ parse ไม่ผ่าน: อย่าปล่อยให้หน้าจอว่างเปล่า
+  // ป้องกันกรณี tag ไม่ปิดหรือ parse ไม่ผ่าน: ห่อด้วย code block เพื่อไม่ให้ marked/innerHTML กลืนแท็กหายไป
   if (!stripped && !hasActions) {
-    return text.trim();
+    return '```text\n' + text.trim() + '\n```';
+  }
+  if (/<agent_write|<agent_call/i.test(stripped)) {
+    return stripped.replace(/(<agent_write[\s\S]*$)/i, '\n```text\n$1\n```\n⚠️ *(คำสั่งสร้างไฟล์ถูกตัดกลางคันเนื่องจากถึงขีดจำกัดความยาว — พิมพ์ "ทำต่อ" ได้)*');
   }
   return stripped;
 }
