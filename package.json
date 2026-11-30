@@ -1,0 +1,74 @@
+{
+  "name": "essential-ai",
+  "version": "2.2.0",
+  "description": "Essential AI Agent Studio with Roblox Studio MCP & Local Workspace Sandbox",
+  "main": "electron/main.cjs",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "electron:dev": "electron .",
+    "build:win": "vite build && electron-builder --win",
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "keywords": [],
+  "author": "Essential",
+  "license": "ISC",
+  "type": "commonjs",
+  "build": {
+    "appId": "com.essential.aistudio",
+    "productName": "Essential",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "dist/**/*",
+      "electron/**/*",
+      "server/**/*",
+      "build/**/*",
+      "package.json"
+    ],
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "Newwee",
+        "repo": "Essential"
+      }
+    ],
+    "extraFiles": [
+      {
+        "from": "public/assets/LogoApp.jpg",
+        "to": "LogoApp.jpg"
+      },
+      {
+        "from": "public/assets/BannerApp.jpg",
+        "to": "BannerApp.jpg"
+      }
+    ],
+    "win": {
+      "target": [
+        "nsis"
+      ],
+      "icon": "build/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
+    }
+  },
+  "dependencies": {
+    "@hugeicons/core-free-icons": "^1.1.2",
+    "@hugeicons/react": "^1.1.6",
+    "motion": "^12.38.0",
+    "react": "^19.2.4",
+    "react-dom": "^19.2.4"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^6.0.1",
+    "electron": "^41.1.0",
+    "electron-builder": "^26.8.1",
+    "vite": "^8.4.0"
+  }
+}
