@@ -59,11 +59,20 @@ function startLocalServer() {
       }
     });
 
-    localServer.listen(0, '127.0.0.1', () => {
-      const addr = localServer.address();
-      resolve(`http://127.0.0.1:${addr.port}`);
-    });
-    localServer.on('error', reject);
+    const tryListen = (port) => {
+      localServer.once('error', err => {
+        if (err.code === 'EADDRINUSE' && port !== 0) {
+          tryListen(0);
+        } else {
+          reject(err);
+        }
+      });
+      localServer.listen(port, '127.0.0.1', () => {
+        const addr = localServer.address();
+        resolve(`http://127.0.0.1:${addr.port}`);
+      });
+    };
+    tryListen(45921);
   });
 }
 

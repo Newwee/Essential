@@ -4,6 +4,25 @@ const os = require('os');
 const { execFile, spawn } = require('child_process');
 
 const GITHUB_REPO = 'Newwee/Essential';
+const DATA_DIR = path.join(process.env.APPDATA || path.join(os.homedir(), '.essential-ai'), 'Essential');
+const DATA_FILE = path.join(DATA_DIR, 'essential-data.json');
+
+function readPersistentData() {
+  try {
+    if (!fs.existsSync(DATA_FILE)) return {};
+    return JSON.parse(fs.readFileSync(DATA_FILE, 'utf-8') || '{}');
+  } catch {
+    return {};
+  }
+}
+
+function writePersistentData(patch) {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  const current = readPersistentData();
+  const merged = { ...current, ...patch, _updatedAt: Date.now() };
+  fs.writeFileSync(DATA_FILE, JSON.stringify(merged, null, 2), 'utf-8');
+  return merged;
+}
 
 function getAppVersion() {
   try {
@@ -137,7 +156,17 @@ async function handleLocalAgentRequest(req, res, customFolderPicker = null) {
     const urlPath = (req.url || '').split('?')[0];
 
     if (urlPath === '/app-info' && req.method === 'GET') {
-      return sendJson(res, 200, { version: getAppVersion(), repo: GITHUB_REPO });
+      return sendJson(res, 200, { version: getAppVersion(), repo: GITHUB_REPO, dataFile: DATA_FILE });
+    }
+
+    if (urlPath === '/storage' && req.method === 'GET') {
+      return sendJson(res, 200, { ok: true, data: readPersistentData() });
+    }
+
+    if (urlPath === '/storage' && req.method === 'POST') {
+      const body = await readJsonBody(req);
+      const saved = writePersistentData(body || {});
+      return sendJson(res, 200, { ok: true, updatedAt: saved._updatedAt });
     }
 
     if (urlPath === '/check-update' && req.method === 'GET') {
@@ -224,7 +253,9 @@ async function handleLocalAgentRequest(req, res, customFolderPicker = null) {
         'http://localhost:3002/mcp',
         'http://127.0.0.1:3002/mcp',
         'http://localhost:3000/mcp',
-        'http://localhost:44755/mcp'
+        'http://localhost:44755/mcp',
+        'http://localhost:5874/mcp',
+        'http://localhost:64989/mcp'
       ].filter(Boolean);
 
       let activeEndpoint = null;
@@ -245,8 +276,8 @@ async function handleLocalAgentRequest(req, res, customFolderPicker = null) {
         message: !proc.running
           ? 'ยังไม่ได้เปิดโปรแกรม Roblox Studio (ไม่พบ RobloxStudioBeta.exe)'
           : activeEndpoint
-            ? `พบ Roblox Studio (PID ${proc.pid}) และเชื่อมต่อ MCP สำเร็จที่ ${activeEndpoint}`
-            : `พบ Roblox Studio เปิดอยู่ (PID ${proc.pid}) แต่ยังไม่พบ MCP Bridge ตอบกลับที่พอร์ตที่กำหนด`
+            ? `เชื่อมต่อ Roblox Studio (PID ${proc.pid}) + MCP Bridge สำเร็จที่ ${activeEndpoint}`
+            : `ตรวจพบ Roblox Studio เปิดอยู่ (PID ${proc.pid}) พร้อมใช้งาน (หากยังไม่เปิด MCP Bridge พอร์ต 3002 สามารถสั่ง Agent เขียนสคริปต์ .luau ลง Workspace ได้เลย)`
       });
     }
 

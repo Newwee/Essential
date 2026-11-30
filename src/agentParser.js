@@ -138,6 +138,23 @@ export function parseAgentActions(text) {
   return actions;
 }
 
+export function formatStreamingDisplay(text) {
+  if (!text) return '';
+  // แปลงบล็อกที่จบแล้วเป็นข้อความสั้นๆ และซ่อนโค้ดยาวๆ ที่กำลังสตรีมอยู่
+  let out = text
+    .replace(/<agent_write\s+[^>]*?path\s*=\s*["']([^"']+)["'][^>]*?>[\s\S]*?<\/agent_write>/gi, '\n✅ เตรียมไฟล์: $1\n')
+    .replace(/<agent_call\s+[^>]*?tool\s*=\s*["']([^"']+)["'][^>]*?(?:\/>|>[\s\S]*?<\/agent_call>)/gi, '\n⚡ เตรียมคำสั่ง: $1\n')
+    .replace(/```agent-tool\s*[\s\S]*?```/g, '\n⚡ เตรียมคำสั่ง...\n');
+
+  // จัดการบล็อกที่กำลังพิมพ์ค้างอยู่ (ยังไม่ปิด)
+  out = out.replace(/<agent_write\s+[^>]*?path\s*=\s*["']([^"']+)["'][^>]*?>[\s\S]*$/gi, '\n⚡ กำลังเขียนไฟล์: $1 ...\n');
+  out = out.replace(/<agent_write[\s\S]*$/gi, '\n⚡ กำลังเขียนไฟล์...\n');
+  out = out.replace(/<agent_call[\s\S]*$/gi, '\n⚡ กำลังเตรียมคำสั่ง...\n');
+  out = out.replace(/```agent-tool[\s\S]*$/gi, '\n⚡ กำลังเตรียมคำสั่ง...\n');
+
+  return out.trim();
+}
+
 export function stripAgentToolBlocks(text, hasActions = true) {
   if (!text) return '';
   const stripped = text

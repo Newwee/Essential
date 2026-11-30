@@ -7,7 +7,7 @@ import PromptBar from './components/PromptBar';
 import ThoughtLine from './components/ThoughtLine';
 import StatusMark from './components/StatusMark';
 import { MODEL_CATEGORIES, PREVIEW_MODEL_IDS, getModelInfo, getTopModelsPerProvider } from './modelsData';
-import { parseAgentActions, stripAgentToolBlocks } from './agentParser';
+import { parseAgentActions, stripAgentToolBlocks, formatStreamingDisplay } from './agentParser';
 
 const baseUrl = '/api/v1';
 const envKey = typeof __ENV_API_KEY__ !== 'undefined' ? __ENV_API_KEY__ : '';
@@ -276,8 +276,8 @@ export default function App() {
   const [appStatus, setAppStatus] = useState({ status: 'done', label: 'พร้อมใช้งาน' });
   const [toasts, setToasts] = useState([]);
   const [updateInfo, setUpdateInfo] = useState({
-    currentVersion: '2.2.2',
-    latestVersion: '2.2.2',
+    currentVersion: '2.3.0',
+    latestVersion: '2.3.0',
     hasUpdate: false,
     checking: false,
     installing: false,
@@ -294,6 +294,8 @@ export default function App() {
   const fileResolveRef = useRef(null);
   const sessionsRef = useRef(sessions);
   sessionsRef.current = sessions;
+  const storageLoadedRef = useRef(false);
+  const [quickKeyName, setQuickKeyName] = useState('');
 
   const activeSession = useMemo(() => {
     return sessions.find(s => s.id === activeSessionId) || sessions[0];
@@ -336,7 +338,40 @@ export default function App() {
     localStorage.setItem('essential_sidebar_collapsed', String(sidebarCollapsed));
   }, [sidebarCollapsed]);
 
-  // Debounced session persistence
+  // Load persistent data from disk on startup (survives port changes & updates)
+  useEffect(() => {
+    fetch('/local-agent/storage')
+      .then(r => (r.ok ? r.json() : null))
+      .then(res => {
+        const d = res?.data;
+        if (d && typeof d === 'object') {
+          if (Array.isArray(d.sessions) && d.sessions.length > 0) {
+            setSessions(d.sessions.map(s => ({ ...s, messages: (s.messages || []).map(m => ({ ...m, streaming: false })) })));
+          }
+          if (d.activeSessionId) setActiveSessionId(d.activeSessionId);
+          if (d.apiKey) {
+            setApiKey(d.apiKey);
+            setApiKeyDraft(d.apiKey);
+          }
+          if (Array.isArray(d.savedKeysVault)) setSavedKeysVault(d.savedKeysVault);
+          if (d.selectedModel) setSelectedModel(d.selectedModel);
+          if (d.agentMode) setAgentMode(d.agentMode);
+          if (d.permissionMode) setPermissionMode(d.permissionMode);
+          if (d.systemPrompt !== undefined) {
+            setSystemPrompt(d.systemPrompt);
+            setSystemPromptDraft(d.systemPrompt);
+          }
+          if (d.settings) setSettings(prev => ({ ...prev, ...d.settings }));
+          if (Array.isArray(d.mcpServers) && d.mcpServers.length > 0) setMcpServers(d.mcpServers);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        storageLoadedRef.current = true;
+      });
+  }, []);
+
+  // Debounced persistence to both localStorage and disk file (essential-data.json)
   useEffect(() => {
     if (isStreaming) return undefined;
     const timer = setTimeout(() => {
@@ -344,9 +379,26 @@ export default function App() {
         localStorage.setItem('essential_chat_sessions', JSON.stringify(sessions));
         if (activeSession?.id) localStorage.setItem('essential_active_session_id', activeSession.id);
       } catch {}
-    }, 400);
+      if (!storageLoadedRef.current) return;
+      fetch('/local-agent/storage', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sessions,
+          activeSessionId: activeSession?.id || '',
+          apiKey,
+          savedKeysVault,
+          selectedModel,
+          agentMode,
+          permissionMode,
+          systemPrompt,
+          settings,
+          mcpServers
+        })
+      }).catch(() => {});
+    }, 450);
     return () => clearTimeout(timer);
-  }, [sessions, activeSession, isStreaming]);
+  }, [sessions, activeSession, isStreaming, apiKey, savedKeysVault, selectedModel, agentMode, permissionMode, systemPrompt, settings, mcpServers]);
 
   useEffect(() => {
     fetch('/local-agent/app-info')
@@ -731,6 +783,14 @@ export default function App() {
     setTimeout(() => continueAgentAfterActions(sessionId, msgId), 80);
   };
 
+  const approveAllAndAutoInChat = async (sessionId, msgId, actions) => {
+    setSessions(prev =>
+      prev.map(s => (s.id === sessionId ? { ...s, autoApproveWorkspace: true } : s))
+    );
+    showToast('เปิดโหมดสร้าง/แก้ไขไฟล์อัตโนมัติในแชทนี้แล้ว', 'success');
+    await approveAllActions(sessionId, msgId, actions);
+  };
+
   const denyAgentAction = (sessionId, msgId, actionId) => {
     updateSessionMessages(sessionId, prev =>
       prev.map(m =>
@@ -894,11 +954,14 @@ export default function App() {
       );
       setAppStatus({ status: 'done', label: 'พร้อมใช้งาน' });
 
+      const currentSessionObj = sessionsRef.current.find(s => s.id === targetSessionId);
+      const chatAutoWorkspace = Boolean(currentSessionObj?.autoApproveWorkspace);
       let ranAuto = false;
       for (const act of parsedActions) {
         const isReadTool = act.tool === 'list_files' || act.tool === 'read_file';
         const isWorkspaceTool = ['list_files', 'create_folder', 'read_file', 'write_file', 'edit_file', 'delete_file'].includes(act.tool);
         if (
+          (chatAutoWorkspace && isWorkspaceTool) ||
           (permissionMode === 'auto-workspace' && isWorkspaceTool) ||
           (permissionMode === 'auto-read' && isReadTool)
         ) {
@@ -1352,6 +1415,20 @@ export default function App() {
               </span>
             </div>
             <div className="ws-actions">
+              <button
+                className="ws-btn"
+                onClick={() => {
+                  if (!activeSession) return;
+                  const nextVal = !activeSession.autoApproveWorkspace;
+                  setSessions(prev =>
+                    prev.map(s => (s.id === activeSession.id ? { ...s, autoApproveWorkspace: nextVal } : s))
+                  );
+                  showToast(nextVal ? 'เปิดสร้างไฟล์อัตโนมัติในแชทนี้แล้ว' : 'กลับเป็นโหมดถามก่อนสร้างไฟล์', 'info');
+                }}
+                title="ให้ Agent สร้าง/แก้ไขไฟล์ในโฟลเดอร์นี้ได้อัตโนมัติโดยไม่ต้องกดอนุญาตซ้ำ"
+              >
+                {activeSession?.autoApproveWorkspace ? '⚡ อัตโนมัติในแชทนี้: เปิด' : '🛡️ ถามก่อนสร้างไฟล์'}
+              </button>
               <button className="ws-btn" onClick={pickWorkspaceFolder} title="เลือก Folder Path ที่จะให้ Agent ทำงาน">
                 📂 เลือก Folder Path...
               </button>
@@ -1493,7 +1570,7 @@ export default function App() {
                         )}
                         {msg.content ? (
                           msg.streaming ? (
-                            <div style={{ whiteSpace: 'pre-wrap' }}>{stripAgentToolBlocks(msg.content, false)} ▍</div>
+                            <div style={{ whiteSpace: 'pre-wrap' }}>{formatStreamingDisplay(msg.content) || 'กำลังเตรียมคำตอบ...'} ▍</div>
                           ) : (
                             (() => {
                               const visibleText = stripAgentToolBlocks(msg.content, Boolean(msg.actions && msg.actions.length > 0));
@@ -1504,15 +1581,25 @@ export default function App() {
 
                         {!msg.streaming && msg.actions && msg.actions.length > 0 && (
                           <div className="agent-actions-stack">
-                            {msg.actions.filter(a => a.status === 'pending').length >= 2 && (
-                              <div className="aac-buttons" style={{ justifyContent: 'flex-end' }}>
+                            {msg.actions.filter(a => a.status === 'pending').length >= 1 && (
+                              <div className="aac-buttons" style={{ justifyContent: 'flex-end', flexWrap: 'wrap' }}>
                                 <button
                                   className="btn btn-primary"
                                   disabled={isStreaming}
-                                  onClick={() => approveAllActions(activeSession.id, msg.id, msg.actions)}
+                                  onClick={() => approveAllAndAutoInChat(activeSession.id, msg.id, msg.actions)}
+                                  title="อนุญาตและให้สร้าง/แก้ไขไฟล์ในแชทนี้ต่ออัตโนมัติโดยไม่ต้องกดซ้ำ"
                                 >
-                                  ✅ อนุญาตทั้งหมด ({msg.actions.filter(a => a.status === 'pending').length} รายการ)
+                                  ⚡ อนุญาต & ทำอัตโนมัติในแชทนี้
                                 </button>
+                                {msg.actions.filter(a => a.status === 'pending').length >= 2 && (
+                                  <button
+                                    className="btn btn-secondary"
+                                    disabled={isStreaming}
+                                    onClick={() => approveAllActions(activeSession.id, msg.id, msg.actions)}
+                                  >
+                                    ✅ อนุญาตทั้งหมด ({msg.actions.filter(a => a.status === 'pending').length})
+                                  </button>
+                                )}
                               </div>
                             )}
                             {msg.actions.map(act => (
@@ -1840,7 +1927,7 @@ export default function App() {
                       {srv.id === 'roblox-studio' && (
                         <div className="kv-row" style={{ gap: 10, flexWrap: 'wrap' }}>
                           <StatusMark
-                            status={robloxStatus.checking ? 'running' : robloxStatus.mcpConnected ? 'done' : robloxStatus.studioRunning ? 'pending' : 'failed'}
+                            status={robloxStatus.checking ? 'running' : (robloxStatus.mcpConnected || robloxStatus.studioRunning) ? 'done' : 'failed'}
                             label={robloxStatus.message}
                             size={16}
                             fontSize={12.5}
@@ -1945,8 +2032,30 @@ export default function App() {
                             <button type="button" className="btn btn-secondary" onClick={() => setShowKey(v => !v)}>{showKey ? '🙈' : '👁️'}</button>
                           </div>
                         </div>
+                        <div className="form-group">
+                          <label>ตั้งชื่อ Key (ถ้าต้องการบันทึกเก็บไว้ในคลังถาวร)</label>
+                          <input type="text" value={quickKeyName} onChange={e => setQuickKeyName(e.target.value)} placeholder="เช่น Gemini หลัก / ChatGPT โปรเจกต์ (ไม่บังคับ)" />
+                        </div>
                         <div className="btn-row">
-                          <button className="btn btn-primary" onClick={() => { if (!apiKeyDraft.trim()) return showToast('กรุณาใส่ API Key', 'warning'); applyNewApiKey(apiKeyDraft); showToast('อัปเดต API Key เรียบร้อย', 'success'); }}>💾 อัปเดต Key</button>
+                          <button
+                            className="btn btn-primary"
+                            onClick={() => {
+                              if (!apiKeyDraft.trim()) return showToast('กรุณาใส่ API Key', 'warning');
+                              const trimmed = apiKeyDraft.trim();
+                              applyNewApiKey(trimmed);
+                              if (quickKeyName.trim()) {
+                                const next = [...savedKeysVault.filter(k => k.key !== trimmed), { label: quickKeyName.trim(), category: 'หลัก', key: trimmed }];
+                                setSavedKeysVault(next);
+                                localStorage.setItem('saved_ai_keys_vault', JSON.stringify(next));
+                                setQuickKeyName('');
+                                showToast(`บันทึก Key "${quickKeyName.trim()}" ลงคลังถาวรแล้ว`, 'success');
+                              } else {
+                                showToast('อัปเดตและบันทึก API Key เรียบร้อย', 'success');
+                              }
+                            }}
+                          >
+                            💾 บันทึก & ใช้งาน Key
+                          </button>
                           <button className="btn btn-secondary" onClick={async () => { if (!apiKeyDraft.trim()) return showToast('กรุณาใส่ API Key', 'warning'); applyNewApiKey(apiKeyDraft); setActiveModal('models'); await fetchModels(apiKeyDraft); }}>⚡ อัปเดตและดึงโมเดลทันที</button>
                           <button className="btn btn-ghost-danger" onClick={() => { applyNewApiKey('', false); showToast('ล้าง API Key แล้ว', 'info'); }}>ล้าง Key</button>
                         </div>
