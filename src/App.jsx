@@ -7,6 +7,7 @@ import PromptBar from './components/PromptBar';
 import ThoughtLine from './components/ThoughtLine';
 import StatusMark from './components/StatusMark';
 import { MODEL_CATEGORIES, PREVIEW_MODEL_IDS, getModelInfo, getTopModelsPerProvider } from './modelsData';
+import { parseAgentActions, stripAgentToolBlocks } from './agentParser';
 
 const baseUrl = '/api/v1';
 const envKey = typeof __ENV_API_KEY__ !== 'undefined' ? __ENV_API_KEY__ : '';
@@ -20,7 +21,7 @@ const DEFAULT_SETTINGS = {
   showThoughtLine: true,
   chatFontSize: 14.5,
   temperature: 0.7,
-  maxTokens: 4096,
+  maxTokens: 8192,
   allowExternalRead: true,
   autoScroll: true,
   enableToasts: true
@@ -89,39 +90,13 @@ function makeNewSession(workspacePath = '') {
   };
 }
 
-function parseAgentActions(text) {
-  const regex = /```agent-tool\s*([\s\S]*?)```/g;
-  const actions = [];
-  let match;
-  let idx = 0;
-  while ((match = regex.exec(text || '')) !== null) {
-    try {
-      const parsed = JSON.parse(match[1].trim());
-      actions.push({
-        id: `act-${Date.now()}-${idx++}`,
-        tool: parsed.tool,
-        server: parsed.server,
-        mcpTool: parsed.mcpTool,
-        args: parsed.args || parsed,
-        status: 'pending',
-        result: null
-      });
-    } catch {}
-  }
-  return actions;
-}
-
-function stripAgentToolBlocks(text) {
-  return (text || '').replace(/```agent-tool\s*[\s\S]*?```/g, '').trim();
-}
-
 function buildAgentToolsPrompt(workspaceRoot, mcpServers, allowExternalRead) {
   const enabledMcps = mcpServers.filter(s => s.enabled);
   const mcpDesc = enabledMcps.length
     ? enabledMcps
         .map(
           s =>
-            `- MCP Server "${s.id}" (${s.name}): tools = [${s.tools.join(', ')}]\n  วิธีเรียก: \`\`\`agent-tool\n{"tool": "mcp_call", "server": "${s.id}", "mcpTool": "<ชื่อ tool>", "args": {...}}\n\`\`\``
+            `- MCP Server "${s.id}" (${s.name}): tools = [${s.tools.join(', ')}]\n  วิธีเรียก: <agent_call tool="mcp_call" server="${s.id}" mcpTool="ชื่อ_tool">{"key":"value"}</agent_call>`
         )
         .join('\n')
     : '(ไม่มี MCP Server ที่เปิดใช้งาน)';
@@ -131,21 +106,27 @@ function buildAgentToolsPrompt(workspaceRoot, mcpServers, allowExternalRead) {
     : 'ห้ามเข้าถึงหรืออ่านไฟล์นอกโฟลเดอร์ Workspace โดยเด็ดขาด';
 
   return `คุณมีเครื่องมือ AI Agent สำหรับทำงานในโฟลเดอร์ Workspace ปัจจุบัน: "${workspaceRoot}"
-วิธีเรียกใช้เครื่องมือให้ส่งบล็อกโค้ด \`\`\`agent-tool ... \`\`\` ที่เป็น JSON ถูกต้อง (สามารถส่งหลายบล็อกพร้อมกันในข้อความเดียวได้):
-1. list_files: ดูรายชื่อไฟล์ -> {"tool": "list_files", "args": {"path": "."}}
-2. create_folder: สร้างโฟลเดอร์ใหม่ใน Workspace -> {"tool": "create_folder", "args": {"path": "ชื่อโฟลเดอร์"}}
-3. read_file: อ่านไฟล์ -> {"tool": "read_file", "args": {"path": "ชื่อไฟล์หรือ Path เต็ม"}}
-4. write_file: สร้างหรือเขียนไฟล์ใหม่ (ใน Workspace เท่านั้น) -> {"tool": "write_file", "args": {"path": "ชื่อไฟล์", "content": "เนื้อหาทั้งหมด"}}
-5. edit_file: แก้ไขไฟล์เดิม (ใน Workspace เท่านั้น) -> {"tool": "edit_file", "args": {"path": "ชื่อไฟล์", "target": "ข้อความเดิม", "replacement": "ข้อความใหม่"}}
-6. delete_file: ลบไฟล์ (ใน Workspace เท่านั้น) -> {"tool": "delete_file", "args": {"path": "ชื่อไฟล์"}}
-7. run_command: รันคำสั่ง PowerShell/CLI ภายในโฟลเดอร์ Workspace (เช่น npm install, pip install, python, node) -> {"tool": "run_command", "args": {"command": "คำสั่ง"}}
+วิธีเรียกใช้เครื่องมือให้ใช้ Tag รูปแบบนี้ (แนะนำให้เขียนไฟล์ด้วย <agent_write> เพราะไม่ต้อง escape โค้ด):
+1. สร้าง/เขียนไฟล์ (ใน Workspace เท่านั้น):
+<agent_write path="ชื่อไฟล์.py">
+ใส่โค้ดจริงทั้งหมดตรงนี้ได้เลย
+</agent_write>
+2. ดูรายชื่อไฟล์: <agent_call tool="list_files" path="." />
+3. สร้างโฟลเดอร์: <agent_call tool="create_folder" path="ชื่อโฟลเดอร์" />
+4. อ่านไฟล์: <agent_call tool="read_file" path="ชื่อไฟล์หรือ Path เต็ม" />
+5. ลบไฟล์: <agent_call tool="delete_file" path="ชื่อไฟล์" />
+6. รันคำสั่งใน Workspace (เช่น npm install, pip install, python): <agent_call tool="run_command" command="คำสั่ง" />
+7. แก้ไขไฟล์เดิม: \`\`\`agent-tool
+{"tool": "edit_file", "args": {"path": "ชื่อไฟล์", "target": "ข้อความเดิม", "replacement": "ข้อความใหม่"}}
+\`\`\`
 
 MCP Servers ที่เชื่อมต่ออยู่:
 ${mcpDesc}
 
 กฎสำคัญในการทำงานแบบ Agent:
 - ${readScopeNote} และผู้ใช้จะเป็นผู้กดอนุญาตก่อนดำเนินการเสมอ
-- เมื่อระบบส่ง [ผลลัพธ์จากการทำงานของเครื่องมือ] กลับมา ให้คุณวิเคราะห์ผลแล้วลงมือทำขั้นตอนถัดไปทันที (เช่น สร้างโค้ดและไฟล์ทั้งหมดด้วย write_file) จนกว่าโปรเจกต์หรืองานของผู้ใช้จะเสร็จสมบูรณ์`;
+- สามารถเรียก <agent_write> หลายไฟล์พร้อมกันในข้อความเดียวได้เลย
+- เมื่อระบบส่ง [ผลลัพธ์จากการทำงานของเครื่องมือ] กลับมา ให้วิเคราะห์ผลแล้วลงมือทำขั้นตอนถัดไปทันทีจนกว่างานจะเสร็จสมบูรณ์`;
 }
 
 const MarkdownContent = memo(function MarkdownContent({ content }) {
@@ -287,8 +268,8 @@ export default function App() {
   const [appStatus, setAppStatus] = useState({ status: 'done', label: 'พร้อมใช้งาน' });
   const [toasts, setToasts] = useState([]);
   const [updateInfo, setUpdateInfo] = useState({
-    currentVersion: '2.2.0',
-    latestVersion: '2.2.0',
+    currentVersion: '2.2.1',
+    latestVersion: '2.2.1',
     hasUpdate: false,
     checking: false,
     installing: false,
@@ -805,6 +786,7 @@ export default function App() {
     let sseBuffer = '';
     let receivedFirstToken = false;
     let rafPending = 0;
+    let hitTokenLimit = false;
 
     const flushStreamingText = () => {
       rafPending = 0;
@@ -852,6 +834,7 @@ export default function App() {
           if (line.startsWith('data: ') && line !== 'data: [DONE]') {
             try {
               const parsed = JSON.parse(line.slice(6));
+              if (parsed.choices?.[0]?.finish_reason === 'length') hitTokenLimit = true;
               const delta = parsed.choices?.[0]?.delta?.content || '';
               if (delta) {
                 fullReply += delta;
@@ -884,6 +867,9 @@ export default function App() {
       }
       if (rafPending) cancelAnimationFrame(rafPending);
 
+      if (hitTokenLimit) {
+        fullReply += '\n\n⚠️ *(คำตอบถูกตัดเนื่องจากถึงขีดจำกัด Max Tokens — สามารถเพิ่มใน ตั้งค่า หรือพิมพ์ "ทำต่อ" ได้)*';
+      }
       const parsedActions = parseAgentActions(fullReply);
       updateSessionMessages(targetSessionId, prev =>
         prev.map(m =>
@@ -1499,9 +1485,12 @@ export default function App() {
                         )}
                         {msg.content ? (
                           msg.streaming ? (
-                            <div style={{ whiteSpace: 'pre-wrap' }}>{stripAgentToolBlocks(msg.content)} ▍</div>
+                            <div style={{ whiteSpace: 'pre-wrap' }}>{stripAgentToolBlocks(msg.content, false)} ▍</div>
                           ) : (
-                            <MarkdownContent content={stripAgentToolBlocks(msg.content)} />
+                            (() => {
+                              const visibleText = stripAgentToolBlocks(msg.content, Boolean(msg.actions && msg.actions.length > 0));
+                              return visibleText ? <MarkdownContent content={visibleText} /> : null;
+                            })()
                           )
                         ) : null}
 
