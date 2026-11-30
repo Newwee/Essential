@@ -1,6 +1,6 @@
 {
   "name": "essential-ai",
-  "version": "2.3.0",
+  "version": "2.3.1",
   "description": "Essential AI Agent Studio with Roblox Studio MCP & Local Workspace Sandbox",
   "main": "electron/main.cjs",
   "scripts": {

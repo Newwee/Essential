@@ -80,6 +80,10 @@ function maskKey(key) {
   return `${key.slice(0, 6)}••••••${key.slice(-4)}`;
 }
 
+function isQuotaOrAuthError(msg = '') {
+  return /401|402|429|quota|insufficient|rate.?limit|credit|token|exceeded|unauthorized|invalid.?api.?key|billing|expired/i.test(String(msg));
+}
+
 function makeNewSession(workspacePath = '') {
   return {
     id: `chat-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -276,8 +280,8 @@ export default function App() {
   const [appStatus, setAppStatus] = useState({ status: 'done', label: 'พร้อมใช้งาน' });
   const [toasts, setToasts] = useState([]);
   const [updateInfo, setUpdateInfo] = useState({
-    currentVersion: '2.3.0',
-    latestVersion: '2.3.0',
+    currentVersion: '2.3.1',
+    latestVersion: '2.3.1',
     hasUpdate: false,
     checking: false,
     installing: false,
@@ -686,7 +690,7 @@ export default function App() {
 
     const feedbackPrompt = `[ผลลัพธ์จากการทำงานของเครื่องมือ]\n${resultsSummary}\n\nกรุณาดำเนินการขั้นตอนถัดไปทันที (เช่น สร้าง/แก้ไขไฟล์ด้วย write_file) จนกว่างานของผู้ใช้จะเสร็จสมบูรณ์ หากเสร็จสิ้นแล้วให้สรุปผลลัพธ์ให้ผู้ใช้ทราบ`;
 
-    const historyForApi = sess.messages.filter(m => m.role === 'user' || m.role === 'ai');
+    const historyForApi = sess.messages.filter(m => (m.role === 'user' || m.role === 'ai') && !m.isError);
     const toolFeedbackMsgId = Date.now();
 
     updateSessionMessages(sessionId, prev => [
@@ -983,15 +987,30 @@ export default function App() {
         );
         setAppStatus({ status: 'cancelled', label: 'หยุดสร้างคำตอบแล้ว' });
       } else {
+        const quotaErr = isQuotaOrAuthError(err.message);
         updateSessionMessages(targetSessionId, prev =>
           prev.map(m =>
             m.id === aiMsgId
-              ? { ...m, content: `เกิดข้อผิดพลาด: ${err.message}`, streaming: false, time: getTimeString() }
+              ? {
+                  ...m,
+                  content: fullReply
+                    ? `${fullReply}\n\n---\n⚠️ เกิดข้อผิดพลาด: ${err.message}`
+                    : `เกิดข้อผิดพลาด: ${err.message}`,
+                  isError: true,
+                  isQuotaError: quotaErr,
+                  streaming: false,
+                  time: getTimeString()
+                }
               : m
           )
         );
-        setAppStatus({ status: 'failed', label: 'เกิดข้อผิดพลาด' });
-        showToast(`เกิดข้อผิดพลาด: ${err.message}`, 'error');
+        setAppStatus({ status: 'failed', label: quotaErr ? 'API Key / Token หมด' : 'เกิดข้อผิดพลาด' });
+        showToast(
+          quotaErr
+            ? 'API Key / Token หมดหรือใช้ไม่ได้ — ประวัติแชทยังอยู่ครบ สามารถเปลี่ยน Key แล้วกดทำงานต่อได้'
+            : `เกิดข้อผิดพลาด: ${err.message}`,
+          'error'
+        );
       }
     } finally {
       setIsStreaming(false);
@@ -1020,7 +1039,7 @@ export default function App() {
     }
 
     const targetSessionId = activeSession.id;
-    const historyForApi = messages.filter(m => m.role === 'user' || m.role === 'ai');
+    const historyForApi = messages.filter(m => (m.role === 'user' || m.role === 'ai') && !m.isError);
     const userMsgId = Date.now();
 
     updateSessionMessages(targetSessionId, prev => [
@@ -1047,7 +1066,7 @@ export default function App() {
 
     const actualUserIdx = msgsBefore.length - 1 - lastUserIdx;
     const userMsg = messages[actualUserIdx];
-    const historyBeforeUser = messages.slice(0, actualUserIdx).filter(m => m.role === 'user' || m.role === 'ai');
+    const historyBeforeUser = messages.slice(0, actualUserIdx).filter(m => (m.role === 'user' || m.role === 'ai') && !m.isError);
 
     updateSessionMessages(activeSession.id, messages.slice(0, aiMsgIndex));
 
@@ -1649,6 +1668,21 @@ export default function App() {
                                 {act.result && <div className="aac-result">{act.result}</div>}
                               </div>
                             ))}
+                          </div>
+                        )}
+
+                        {!msg.streaming && msg.isError && (
+                          <div className="danger-zone" style={{ marginTop: 12 }}>
+                            <h4>{msg.isQuotaError ? '⚠️ API Key / Token หมดหรือใช้งานไม่ได้ชั่วคราว' : '⚠️ การทำงานถูกขัดจังหวะ'}</h4>
+                            <p>ประวัติแชทและไฟล์ที่ทำไปแล้วถูกบันทึกไว้ครบถ้วน สามารถเปลี่ยน API Key หรือรอ Token กลับมาใช้ได้ แล้วกดทำงานต่อได้ทันที</p>
+                            <div className="btn-row">
+                              <button className="btn btn-secondary" onClick={() => { setActiveModal('keys'); setKeysTab('active-key'); }}>
+                                🔑 เปลี่ยน API Key
+                              </button>
+                              <button className="btn btn-primary" disabled={isStreaming} onClick={() => handleRegenerate(idx)}>
+                                ▶️ ทำงานต่อ (Resume)
+                              </button>
+                            </div>
                           </div>
                         )}
 

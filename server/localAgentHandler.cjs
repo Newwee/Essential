@@ -218,9 +218,31 @@ async function handleLocalAgentRequest(req, res, customFolderPicker = null) {
         const buf = Buffer.from(await dlRes.arrayBuffer());
         const dest = path.join(os.tmpdir(), `Essential-Setup-${Date.now()}.exe`);
         fs.writeFileSync(dest, buf);
-        const child = spawn(dest, [], { detached: true, stdio: 'ignore' });
+
+        // รันสคริปต์ปิด Essential -> ติดตั้งแบบ Silent (/S) ไม่ต้องกด Next -> เปิด Essential ใหม่อัตโนมัติ
+        const psUpdater = `
+Start-Sleep -Milliseconds 800
+Get-Process -Name "Essential" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+Start-Sleep -Milliseconds 500
+Start-Process -FilePath "${dest.replace(/"/g, '""')}" -ArgumentList "/S" -Wait
+$installedExe = Join-Path $env:LOCALAPPDATA "Programs\\Essential\\Essential.exe"
+if (Test-Path $installedExe) {
+  Start-Process -FilePath $installedExe
+}
+`;
+        const psFile = path.join(os.tmpdir(), `essential-updater-${Date.now()}.ps1`);
+        fs.writeFileSync(psFile, psUpdater, 'utf-8');
+        const child = spawn('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', psFile], {
+          detached: true,
+          stdio: 'ignore'
+        });
         child.unref();
-        return sendJson(res, 200, { ok: true, mode: 'installer', message: 'ดาวน์โหลดและเปิดหน้าต่างตัวติดตั้งอัปเดตแล้ว', path: dest });
+        return sendJson(res, 200, {
+          ok: true,
+          mode: 'silent-installer',
+          message: 'ดาวน์โหลดเสร็จแล้ว กำลังปิดและอัปเดตอัตโนมัติ (ไม่ต้องกด Next)...',
+          path: dest
+        });
       }
 
       const targetUrl = htmlUrl || `https://github.com/${GITHUB_REPO}/releases`;
